@@ -1,0 +1,152 @@
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <ctype.h>
+#include <pthread.h>
+
+#define MAX_WORD_LENGTH 100
+#define MAX_WORDS 10000
+#define NUM_THREADS 8
+
+typedef struct {
+    char word[MAX_WORD_LENGTH];
+    int count;
+} WordFreq;
+
+typedef struct {
+    int start_pos;    
+    int end_pos;      
+} ThreadData;
+
+pthread_mutex_t mutex;  
+WordFreq* wordList;     
+WordFreq* Array;        
+int wordCount = 0;      
+
+int compare(const void *a, const void *b) {
+    return ((WordFreq*)b)->count - ((WordFreq*)a)->count;
+}
+
+void toLowerCase(char *str) {
+    while (*str) {
+        *str = tolower((unsigned char)*str);
+        str++;
+    }
+}
+
+void* processFile(void* arg) {
+    ThreadData* data = (ThreadData*)arg;
+    int start_pos = data->start_pos;
+    int end_pos = data->end_pos;
+
+    for (int i = start_pos; i < end_pos; i++) {
+        int found = 0;
+
+        
+        for (int j = 0; j < wordCount; j++) {
+            if (strcmp(wordList[j].word, Array[i].word) == 0) {
+                            pthread_mutex_lock(&mutex);
+
+                wordList[j].count++;
+                found = 1;
+                        pthread_mutex_unlock(&mutex);  
+
+                break;
+            }
+        }
+
+        if (!found && wordCount < MAX_WORDS) {
+                        pthread_mutex_lock(&mutex);
+
+            strncpy(wordList[wordCount].word, Array[i].word, MAX_WORD_LENGTH - 1);
+            wordList[wordCount].count = 1;
+            wordCount++;
+                    pthread_mutex_unlock(&mutex);  
+        }
+    }
+
+    return NULL;
+}
+
+int main() {
+    FILE *file = fopen("text8.txt", "r");
+    if (!file) {
+        perror("Could not open file");
+        return 1;
+    }
+
+    int capacity = MAX_WORDS;  
+    Array = malloc(capacity * sizeof(WordFreq));
+    if (Array == NULL) {
+        perror("Memory allocation failed");
+        fclose(file);
+        return 1;
+    }
+
+    char word[MAX_WORD_LENGTH];
+    int inputWordCount = 0;
+
+    
+    while (fscanf(file, "%s", word) == 1) {
+        toLowerCase(word);  
+
+        if (inputWordCount >= capacity) {
+            capacity *= 2;
+            WordFreq* temp = realloc(Array, capacity * sizeof(WordFreq));
+            if (temp == NULL) {
+                perror("Memory reallocation failed");
+                free(Array);
+                fclose(file);
+                return 1;
+            }
+            Array = temp;
+        }
+        strncpy(Array[inputWordCount].word, word, MAX_WORD_LENGTH - 1);
+        Array[inputWordCount].count = 0;
+        inputWordCount++;
+    }
+    fclose(file);
+
+    
+    wordList = malloc(inputWordCount * sizeof(WordFreq));
+    if (wordList == NULL) {
+        perror("Memory allocation for shared word list failed");
+        free(Array);
+        return 1;
+    }
+
+    
+    pthread_mutex_init(&mutex, NULL);
+
+    pthread_t threads[NUM_THREADS];
+    ThreadData threadData[NUM_THREADS];
+
+    for (int i = 0; i < NUM_THREADS; i++) {
+        threadData[i].start_pos = (inputWordCount * i) / NUM_THREADS;
+        threadData[i].end_pos = (inputWordCount * (i + 1)) / NUM_THREADS;
+        pthread_create(&threads[i], NULL, processFile, &threadData[i]);
+    }
+
+    // Wait for all threads to finish
+    for (int i = 0; i < NUM_THREADS; i++) {
+        pthread_join(threads[i], NULL);
+    }
+
+    // Sort the words based on frequency
+    qsort(wordList, wordCount, sizeof(WordFreq), compare);
+
+    // Print the top 10 most frequent words
+    printf("Top 10 most frequent words:\n");
+    for (int i = 0; i < 10 && i < wordCount; i++) {
+        printf("%d. %s - %d times\n", i + 1, wordList[i].word, wordList[i].count);
+    }
+
+    // Destroy the mutex after usage
+    pthread_mutex_destroy(&mutex);
+
+    // Free allocated memory
+    free(wordList);
+    free(Array);
+
+    return 0;
+}

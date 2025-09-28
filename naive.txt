@@ -1,0 +1,103 @@
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <ctype.h>
+#include <unistd.h>
+#include <sys/time.h>
+#define MAX_WORD_LENGTH 100
+#define MAX_WORDS 10000
+
+typedef struct {
+    char word[MAX_WORD_LENGTH];
+    int count;
+} WorksF;
+int compare(const void *a, const void *b) {
+    return ((WorksF*)b)->count - ((WorksF*)a)->count;
+}
+
+int main() {
+
+    struct timeval start,end;
+    double elapsedTime;
+
+    WorksF* wordList;    
+WorksF* Array;       
+int wordCount = 0;      
+
+    FILE *file = fopen("text8.txt", "r");
+    if (!file) {
+        perror("Could not open file");
+        return 1;
+    }
+
+    int capacity = MAX_WORDS; 
+    Array = malloc(capacity * sizeof(WorksF));
+    if (Array == NULL) {
+        perror("Memory allocation failed");
+        fclose(file);
+        return 1;
+    }
+
+    char word[MAX_WORD_LENGTH];
+    int Count = 0;
+
+    // Read words from the file
+    while (fscanf(file, "%s", word) == 1) {
+
+        if (Count >= capacity) {
+            capacity *= 2;
+            WorksF* temp = realloc(Array, capacity * sizeof(WorksF));
+            if (temp == NULL) {
+                perror("Memory reallocation failed");
+                free(Array);
+                fclose(file);
+                return 1;
+            }
+            Array = temp;
+        }
+        strncpy(Array[Count].word, word, MAX_WORD_LENGTH - 1);
+        Array[Count].count = 0;
+        Count++;
+    }
+    fclose(file);
+
+    wordList = malloc(Count * sizeof(WorksF));
+    if (wordList == NULL) {
+        perror("Memory allocation for shared word list failed");
+        free(Array);
+        return 1;
+    }
+    gettimeofday(&start,NULL);
+    for (int i = 0; i < Count; i++) {
+        int found = 0;
+
+        for (int j = 0; j < wordCount; j++) {
+            if (strcmp(wordList[j].word, Array[i].word) == 0) {
+                wordList[j].count++;
+                found = 1;
+                break;
+            }
+        }
+
+        if (!found && wordCount < MAX_WORDS) {
+            strncpy(wordList[wordCount].word, Array[i].word, MAX_WORD_LENGTH - 1);
+            wordList[wordCount].count = 1;
+            wordCount++;
+        }
+    }
+    gettimeofday(&end,NULL);
+    qsort(wordList, wordCount, sizeof(WorksF), compare);
+
+    printf("Top 10 most frequent words:\n");
+    for (int i = 0; i < 10 && i < wordCount; i++) {
+        printf("%d. %s - %d times\n", i + 1, wordList[i].word, wordList[i].count);
+    }
+    elapsedTime = (end.tv_sec - start.tv_sec) * 1000000.0;
+    elapsedTime += (end.tv_usec - start.tv_usec);
+    printf("\n%f seconds \n ",elapsedTime / 1000000.0);
+
+//    free(wordList);
+//    free(Array);
+
+    return 0;
+}

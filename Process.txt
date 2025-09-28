@@ -1,0 +1,162 @@
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <ctype.h>
+#include <unistd.h>
+#include <sys/wait.h>
+#include <sys/mman.h>
+#include <semaphore.h>
+
+#define MAX_WORD_LENGTH 100
+#define MAX_WORDS 10000
+#define NUM_PROCESSES 8
+
+typedef struct {
+    char word[MAX_WORD_LENGTH];
+    int count;
+} WordFreq;
+
+typedef struct {
+    int start_pos;    
+    int end_pos;      
+} ProcessData;
+
+WordFreq *wordList;      
+WordFreq *array;          
+int *wordCount;           
+sem_t *sem;               
+
+int compare(const void *a, const void *b) {
+    return ((WordFreq*)b)->count - ((WordFreq*)a)->count;
+}
+
+void toLowerCase(char *str) {
+    while (*str) {
+        *str = tolower((unsigned char)*str);
+        str++;
+    }
+}
+
+void processWords(int start, int end) {
+    for (int i = start; i < end; i++) {
+        int found = 0;
+
+        for (int j = 0; j < *wordCount; j++) {
+            if (strcmp(wordList[j].word, array[i].word) == 0) {
+                  sem_wait(sem);
+                wordList[j].count++;
+//                printf("%s   %d\n",wordList[j].word,wordList[j].count);
+                found = 1;
+                 sem_post(sem);
+                break;
+            }
+        }
+        if (!found && *wordCount < MAX_WORDS) {
+               sem_wait(sem);
+            strncpy(wordList[*wordCount].word, array[i].word, MAX_WORD_LENGTH - 1);
+            wordList[*wordCount].count = 1;
+            (*wordCount)++;
+                sem_post(sem);  
+
+        }
+    }
+}
+
+int main() {
+    FILE *file = fopen("text8.txt", "r");
+    if (!file) {
+        perror("Could not open file");
+        return 1;
+    }
+
+    int capacity = MAX_WORDS;  
+    array = malloc(capacity * sizeof(WordFreq));
+    if (array == NULL) {
+        perror("Memory allocation failed");
+        fclose(file);
+        return 1;
+    }
+
+    char word[MAX_WORD_LENGTH];
+    int inputWordCount = 0;
+
+    // Read words from the file
+    while (fscanf(file, "%s", word) == 1) {
+        toLowerCase(word);  // Convert the word to lowercase
+
+        if (inputWordCount >= capacity) {
+            capacity *= 2;
+            WordFreq* temp = realloc(array, capacity * sizeof(WordFreq));
+            if (temp == NULL) {
+                perror("Memory reallocation failed");
+                free(array);
+                fclose(file);
+                return 1;
+            }
+            array = temp;
+        }
+        strncpy(array[inputWordCount].word, word, MAX_WORD_LENGTH - 1);
+        array[inputWordCount].count = 0;
+        inputWordCount++;
+    }
+    fclose(file);
+
+    wordList = mmap(NULL, MAX_WORDS * sizeof(WordFreq), PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+    if (wordList == MAP_FAILED) {
+        perror("Memory mapping for wordList failed");
+        free(array);
+        return 1;
+    }
+
+    wordCount = mmap(NULL, sizeof(int), PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+    if (wordCount == MAP_FAILED) {
+        perror("Memory mapping for wordCount failed");
+        munmap(wordList, MAX_WORDS * sizeof(WordFreq));
+        free(array);
+        return 1;
+    }
+    *wordCount = 0;
+
+
+    sem = mmap(NULL, sizeof(sem_t), PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+    if (sem == MAP_FAILED) {
+        perror("Memory mapping for semaphore failed");
+        munmap(wordList, MAX_WORDS * sizeof(WordFreq));
+        munmap(wordCount, sizeof(int));
+        free(array);
+        return 1;
+    }
+    sem_init(sem, 1, 1);  // Initialize semaphore for inter-process synchronization
+
+    pid_t pids[NUM_PROCESSES];
+
+    for (int i = 0; i < NUM_PROCESSES; i++) {
+        pids[i] = fork();
+        if (pids[i] == 0) { // Child process
+            int start = (i * inputWordCount) / NUM_PROCESSES;
+            int end = ((i + 1) * inputWordCount) / NUM_PROCESSES;
+            processWords(start, end);
+            exit(0);
+        }
+    }
+
+    // Wait for all processes to finish
+    for (int i = 0; i < NUM_PROCESSES; i++) {
+        waitpid(pids[i], NULL, 0);
+    }
+
+    // Sort and print results
+    qsort(wordList, *wordCount, sizeof(WordFreq), compare);
+    printf("Top 10 most frequent words:\n");
+    for (int i = 0; i < 10 && i < *wordCount; i++) {
+        printf("%d. %s - %d times\n", i + 1, wordList[i].word, wordList[i].count);
+    }
+
+    sem_destroy(sem);
+    munmap(sem, sizeof(sem_t));
+    munmap(wordList, MAX_WORDS * sizeof(WordFreq));
+    munmap(wordCount, sizeof(int));
+    free(array);
+
+    return 0;
+}
